@@ -2,21 +2,42 @@
 
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { SpotifyPlaylist } from "@/types/next-auth";
 import PlaylistGrid from "@/components/playlist/PlaylistGrid";
 import ConversionModal from "@/components/conversion/ConversionModal";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import { useApi } from "@/hooks/useApi";
+
+async function fetchPlaylistsApi(): Promise<SpotifyPlaylist[]> {
+  const response = await fetch("/api/playlists/spotify");
+  if (!response.ok) {
+    throw new Error("Failed to fetch playlists");
+  }
+  const data = await response.json();
+  return data.playlists || [];
+}
+
+async function startConversionApi(playlistIds: string[]): Promise<{ conversionId: string }> {
+  const response = await fetch("/api/convert/batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playlistIds }),
+  });
+  if (!response.ok) {
+    throw new Error("Failed to start conversion");
+  }
+  return response.json();
+}
 
 export default function Dashboard() {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
+  const { data: playlists, status: playlistsStatus, error: playlistsError, execute: fetchPlaylists } = useApi(fetchPlaylistsApi);
+  const { status: conversionStatus, error: conversionError, execute: startConversion } = useApi(startConversionApi);
   const [selectedPlaylists, setSelectedPlaylists] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [loading, setLoading] = useState(true);
   const [showConversionModal, setShowConversionModal] = useState(false);
-  const [converting, setConverting] = useState(false);
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -24,24 +45,7 @@ export default function Dashboard() {
     } else if (session) {
       fetchPlaylists();
     }
-  }, [session, status, router]);
-
-  const fetchPlaylists = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch("/api/playlists/spotify");
-      if (response.ok) {
-        const data = await response.json();
-        setPlaylists(data.playlists || []);
-      } else {
-        console.error("Failed to fetch playlists");
-      }
-    } catch (error) {
-      console.error("Error fetching playlists:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [session, status, router, fetchPlaylists]);
 
   const handleTogglePlaylist = (playlistId: string) => {
     setSelectedPlaylists((prev) =>
@@ -52,6 +56,7 @@ export default function Dashboard() {
   };
 
   const handleSelectAll = () => {
+    if (!playlists) return;
     const filteredPlaylistIds = playlists
       .filter(
         (playlist) =>
@@ -70,42 +75,40 @@ export default function Dashboard() {
   };
 
   const handleStartConversion = async () => {
-    setConverting(true);
-    try {
-      const response = await fetch("/api/convert/batch", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          playlistIds: selectedPlaylists,
-        }),
-      });
-
-      if (response.ok) {
-        const result = await response.json();
-        router.push(`/conversion/${result.conversionId}`);
-      } else {
-        console.error("Conversion failed");
-      }
-    } catch (error) {
-      console.error("Error during conversion:", error);
-    } finally {
-      setConverting(false);
-      setShowConversionModal(false);
+    const result = await startConversion(selectedPlaylists);
+    if (result) {
+      router.push(`/conversion/${result.conversionId}`);
     }
   };
 
-  const selectedPlaylistObjects = playlists.filter((p) =>
+  const selectedPlaylistObjects = playlists?.filter((p) =>
     selectedPlaylists.includes(p.id)
-  );
+  ) || [];
 
-  if (status === "loading" || loading) {
+  if (status === "loading" || playlistsStatus === 'loading') {
     return (
       <div className="min-h-screen bg-black flex items-center justify-center">
         <LoadingSpinner size="lg" />
       </div>
     );
+  }
+  
+  if (playlistsError) {
+    return (
+      <div className="min-h-screen bg-black flex items-center justify-center">
+        <div className="text-center">
+          <div className="text-red-500 text-xl mb-4">❌</div>
+          <h1 className="text-2xl font-bold mb-2">Error</h1>
+          <p className="text-gray-400 mb-4">{playlistsError}</p>
+          <button
+            onClick={() => fetchPlaylists()}
+            className="bg-white text-black px-6 py-2 rounded-lg font-medium hover:bg-gray-200 transition-colors"
+          >
+            Try Again
+          </button>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -197,7 +200,7 @@ export default function Dashboard() {
 
         {/* Playlist Grid */}
         <PlaylistGrid
-          playlists={playlists}
+          playlists={playlists || []}
           selectedPlaylists={selectedPlaylists}
           onTogglePlaylist={handleTogglePlaylist}
           searchQuery={searchQuery}
@@ -209,8 +212,13 @@ export default function Dashboard() {
           onClose={() => setShowConversionModal(false)}
           onConfirm={handleStartConversion}
           selectedPlaylists={selectedPlaylistObjects}
-          isLoading={converting}
+          isLoading={conversionStatus === 'loading'}
         />
+        {conversionError && (
+          <div className="fixed bottom-4 right-4 bg-red-500 text-white p-4 rounded-lg shadow-lg">
+            <p><strong>Conversion Error:</strong> {conversionError}</p>
+          </div>
+        )}
       </main>
     </div>
   );

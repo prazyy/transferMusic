@@ -7,31 +7,15 @@ import { useEffect, useState } from "react";
 export default function Home() {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const [spotifyConnected, setSpotifyConnected] = useState(false);
-  const [youtubeConnected, setYoutubeConnected] = useState(false);
 
   useEffect(() => {
-    if (session) {
-      // Check which provider is connected
-      if (session.provider === "spotify") {
-        setSpotifyConnected(true);
-      } else if (session.provider === "google") {
-        setYoutubeConnected(true);
-      }
-
-      // If both are connected, go to dashboard
-      if (spotifyConnected && youtubeConnected) {
-        router.push("/dashboard");
-      }
+    if (session?.spotify && session?.google) {
+      router.push("/dashboard");
     }
-  }, [session, router, spotifyConnected, youtubeConnected]);
+  }, [session, router]);
 
-  const handleSpotifyConnect = () => {
-    signIn("spotify");
-  };
-
-  const handleYouTubeConnect = () => {
-    signIn("google");
+  const handleConnect = (provider: "spotify" | "google") => {
+    signIn(provider);
   };
 
   if (status === "loading") {
@@ -83,18 +67,18 @@ export default function Home() {
                     <p className="text-gray-400 text-sm">Access playlists</p>
                   </div>
                 </div>
-                {spotifyConnected ? (
+                {session?.spotify ? (
                   <span className="text-green-500 text-sm">✓ Connected</span>
                 ) : (
                   <span className="text-gray-500 text-sm">Not connected</span>
                 )}
               </div>
               <button
-                onClick={handleSpotifyConnect}
-                disabled={spotifyConnected}
+                onClick={() => handleConnect("spotify")}
+                disabled={!!session?.spotify}
                 className="w-full bg-green-500 hover:bg-green-600 disabled:bg-gray-600 disabled:cursor-not-allowed text-white py-2 px-4 rounded-lg transition-colors"
               >
-                {spotifyConnected ? "Connected" : "Connect Spotify"}
+                {session?.spotify ? "Connected" : "Connect Spotify"}
               </button>
             </div>
 
@@ -109,23 +93,23 @@ export default function Home() {
                     <p className="text-gray-400 text-sm">Create playlists</p>
                   </div>
                 </div>
-                {youtubeConnected ? (
+                {session?.google ? (
                   <span className="text-green-500 text-sm">✓ Connected</span>
                 ) : (
                   <span className="text-gray-500 text-sm">Not connected</span>
                 )}
               </div>
               <button
-                onClick={handleYouTubeConnect}
-                disabled={youtubeConnected}
+                onClick={() => handleConnect("google")}
+                disabled={!!session?.google}
                 className="w-full bg-red-500 hover:bg-red-600 disabled:bg-gray-600 disabled:cursor-not-allowed text-white py-2 px-4 rounded-lg transition-colors"
               >
-                {youtubeConnected ? "Connected" : "Connect YouTube"}
+                {session?.google ? "Connected" : "Connect YouTube"}
               </button>
             </div>
           </div>
 
-          {spotifyConnected && youtubeConnected && (
+          {session?.spotify && session?.google && (
             <button
               onClick={() => router.push("/dashboard")}
               className="inline-flex items-center px-8 py-3 bg-white text-black font-medium rounded-lg hover:bg-gray-200 transition-colors"

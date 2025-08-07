@@ -1,19 +1,27 @@
 import NextAuth from "next-auth"
 import { JWT } from "next-auth/jwt"
 
+interface ProviderToken {
+  accessToken?: string
+  refreshToken?: string
+  expiresAt?: number
+}
+
 declare module "next-auth" {
   interface Session {
-    accessToken?: string
-    refreshToken?: string
-    provider?: string
+    user: {
+      id: string
+    } & DefaultSession["user"]
+    spotify?: ProviderToken
+    google?: ProviderToken
   }
 }
 
 declare module "next-auth/jwt" {
   interface JWT {
-    accessToken?: string
-    refreshToken?: string
-    provider?: string
+    id: string
+    spotify?: ProviderToken
+    google?: ProviderToken
   }
 }
 
@@ -64,9 +72,11 @@ export interface ConversionResult {
   }>
   youtubePlaylistId?: string
   youtubePlaylistUrl?: string
+  error?: string
 }
 
 export interface BatchConversionProgress {
+  status: "starting" | "processing" | "completed" | "failed"
   currentPlaylist: string
   currentTrack: number
   totalTracks: number

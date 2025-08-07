@@ -1,3 +1,4 @@
+import "server-only"
 import { NextAuthOptions } from "next-auth";
 import { JWT } from "next-auth/jwt";
 
@@ -76,17 +77,31 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     async jwt({ token, account, profile }) {
       if (account) {
-        token.accessToken = account.access_token;
-        token.refreshToken = account.refresh_token;
-        token.provider = account.provider;
-        token.expiresAt = account.expires_at;
+        if (account.provider === "spotify") {
+          token.spotify = {
+            accessToken: account.access_token,
+            refreshToken: account.refresh_token,
+            expiresAt: account.expires_at,
+          };
+        }
+        if (account.provider === "google") {
+          token.google = {
+            accessToken: account.access_token,
+            refreshToken: account.refresh_token,
+            expiresAt: account.expires_at,
+          };
+        }
+        if (profile) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          token.id = (profile as any).id;
+        }
       }
       return token;
     },
     async session({ session, token }) {
-      session.accessToken = token.accessToken as string;
-      session.refreshToken = token.refreshToken as string;
-      session.provider = token.provider as string;
+      session.user.id = token.id as string;
+      session.spotify = token.spotify;
+      session.google = token.google;
       return session;
     },
   },

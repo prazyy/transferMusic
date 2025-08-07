@@ -1,53 +1,47 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { BatchConversionProgress } from "@/types/next-auth"
 import ProgressBar from "@/components/ui/ProgressBar"
 import LoadingSpinner from "@/components/ui/LoadingSpinner"
+import { useApi } from "@/hooks/useApi"
 
 interface ConversionPageProps {
   params: { id: string }
 }
 
+async function fetchConversionProgressApi(conversionId: string): Promise<BatchConversionProgress> {
+  const response = await fetch(`/api/convert/batch?conversionId=${conversionId}`)
+  if (!response.ok) {
+    throw new Error("Failed to fetch conversion progress")
+  }
+  return response.json()
+}
+
 export default function ConversionPage({ params }: ConversionPageProps) {
-  const [progress, setProgress] = useState<BatchConversionProgress | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data: progress, status, error, execute: fetchProgress } = useApi(fetchConversionProgressApi)
   const router = useRouter()
   const conversionId = params.id
 
   useEffect(() => {
     if (!conversionId) return
 
-    const pollProgress = async () => {
-      try {
-        const response = await fetch(`/api/convert/batch?conversionId=${conversionId}`)
-        
-        if (response.ok) {
-          const data = await response.json()
-          setProgress(data)
-          
-          // If conversion is completed, redirect to results after a short delay
-          if (data.status === "completed") {
-            setTimeout(() => {
-              router.push(`/results?conversionId=${conversionId}`)
-            }, 2000)
-          }
-        } else {
-          setError("Failed to fetch conversion progress")
-        }
-      } catch (err) {
-        setError("Error fetching progress")
-        console.error("Error polling progress:", err)
-      }
-    }
+    const poll = () => fetchProgress(conversionId)
 
-    // Poll immediately and then every 2 seconds
-    pollProgress()
-    const interval = setInterval(pollProgress, 2000)
+    const interval = setInterval(poll, 2000)
+    poll() // initial call
 
     return () => clearInterval(interval)
-  }, [conversionId, router])
+  }, [conversionId, fetchProgress])
+
+  useEffect(() => {
+    if (progress?.status === "completed") {
+      setTimeout(() => {
+        router.push(`/results?conversionId=${conversionId}`)
+      }, 2000)
+    }
+  }, [progress, router, conversionId])
 
   if (error) {
     return (

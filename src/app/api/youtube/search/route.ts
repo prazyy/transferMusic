@@ -2,23 +2,29 @@ import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { getYouTubeClient, scoreMatch } from "@/lib/youtube"
+import { withRequestLogging } from "@/lib/logger"
+import { SpotifyTrack } from "@/types/next-auth"
 
 export async function POST(request: NextRequest) {
+  const log = withRequestLogging(request)
+
   try {
     const session = await getServerSession(authOptions)
     
-    if (!session || !session.accessToken) {
+    if (!session?.google?.accessToken) {
+      log.warn("Unauthorized YouTube search attempt")
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const { track } = await request.json()
+    const { track }: { track: SpotifyTrack } = await request.json()
     
     if (!track || !track.name || !track.artists) {
+      log.warn("Invalid track data for YouTube search", { track })
       return NextResponse.json({ error: "Invalid track data" }, { status: 400 })
     }
 
-    const youtube = getYouTubeClient(session.accessToken)
-    const artistNames = track.artists.map((a: any) => a.name).join(" ")
+    const youtube = getYouTubeClient(session.google.accessToken)
+    const artistNames = track.artists.map((a) => a.name).join(" ")
     
     // Try different search queries
     const searchQueries = [
@@ -61,17 +67,18 @@ export async function POST(request: NextRequest) {
         // If we found a good match, break early
         if (bestScore > 0.8) break
       } catch (error) {
-        console.error(`Search failed for query "${query}":`, error)
+        log.error("YouTube search query failed", { query, error })
         continue
       }
     }
-
+    
+    log.info("YouTube search completed", { track: track.name, bestMatch })
     return NextResponse.json({
       match: bestMatch,
       searchedTrack: track,
     })
   } catch (error) {
-    console.error("Error searching YouTube:", error)
+    log.error("Error searching YouTube", { error })
     return NextResponse.json(
       { error: "Failed to search YouTube" },
       { status: 500 }

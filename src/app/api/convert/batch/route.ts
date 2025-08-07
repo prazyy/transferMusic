@@ -1,56 +1,53 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-
-// In-memory storage for conversion progress (in production, use Redis or database)
-const conversionProgress = new Map()
+import { withRequestLogging, logger } from "@/lib/logger"
+import { conversionQueue } from "@/lib/queue"
+import { redis } from "@/lib/redis"
 
 export async function POST(request: NextRequest) {
+  const log = withRequestLogging(request)
+  
   try {
     const session = await getServerSession(authOptions)
     
-    if (!session || !session.accessToken) {
+    if (!session?.spotify?.accessToken || !session?.google?.accessToken) {
+      log.warn("Unauthorized access attempt")
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
     const { playlistIds } = await request.json()
     
     if (!playlistIds || !Array.isArray(playlistIds) || playlistIds.length === 0) {
-      return NextResponse.json({ 
-        error: "Playlist IDs array is required" 
+      log.warn("Invalid playlist IDs provided", { playlistIds })
+      return NextResponse.json({
+        error: "Playlist IDs array is required"
       }, { status: 400 })
     }
 
-    // Generate a unique conversion ID
     const conversionId = `conv_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
     
-    // Initialize progress tracking
-    conversionProgress.set(conversionId, {
-      status: "starting",
-      totalPlaylists: playlistIds.length,
-      completedPlaylists: 0,
-      currentPlaylist: null,
-      results: [],
-      startTime: new Date(),
-    })
-
-    // Start the conversion process asynchronously
-    processConversion(conversionId, playlistIds, session.accessToken)
-      .catch(error => {
-        console.error("Conversion process failed:", error)
-        const progress = conversionProgress.get(conversionId)
-        if (progress) {
-          progress.status = "failed"
-          progress.error = error.message
-        }
+    const jobPromises = playlistIds.map(playlistId =>
+      conversionQueue.add("convert-playlist", {
+        playlistId,
+        accessToken: session.spotify!.accessToken,
+        conversionId,
       })
+    )
+    
+    const jobs = await Promise.all(jobPromises)
+    
+    await redis.set(`conversion:${conversionId}:total`, playlistIds.length)
+
+    log.info("Batch conversion started", { conversionId, count: playlistIds.length })
 
     return NextResponse.json({
       conversionId,
+      jobIds: jobs.map(job => job.id),
       message: "Conversion started",
     })
   } catch (error) {
-    console.error("Error starting batch conversion:", error)
+    log.error("Error starting batch conversion", { error })
     return NextResponse.json(
       { error: "Failed to start conversion" },
       { status: 500 }
@@ -58,49 +55,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-async function processConversion(
-  conversionId: string, 
-  playlistIds: string[], 
-  accessToken: string
-) {
-  const progress = conversionProgress.get(conversionId)
-  if (!progress) return
-
-  progress.status = "processing"
-
-  for (let i = 0; i < playlistIds.length; i++) {
-    const playlistId = playlistIds[i]
-    progress.currentPlaylist = playlistId
-    
-    try {
-      const result = await convertSinglePlaylist(playlistId, accessToken)
-      progress.results.push(result)
-      progress.completedPlaylists = i + 1
-    } catch (error) {
-      console.error(`Failed to convert playlist ${playlistId}:`, error)
-      progress.results.push({
-        playlistId,
-        playlistName: "Unknown",
-        totalTracks: 0,
-        successfulMatches: 0,
-        failedMatches: [],
-        error: error.message,
-      })
-      progress.completedPlaylists = i + 1
-    }
-
-    // Add delay between playlists to respect rate limits
-    if (i < playlistIds.length - 1) {
-      await new Promise(resolve => setTimeout(resolve, 2000))
-    }
-  }
-
-  progress.status = "completed"
-  progress.currentPlaylist = null
-  progress.endTime = new Date()
-}
-
-async function convertSinglePlaylist(playlistId: string, accessToken: string) {
+export async function convertSinglePlaylist(playlistId: string, accessToken: string) {
   // Fetch playlist details
   const playlistResponse = await fetch(
     `${process.env.NEXTAUTH_URL}/api/playlists/spotify/${playlistId}/tracks`,
@@ -214,7 +169,7 @@ async function convertSinglePlaylist(playlistId: string, accessToken: string) {
     } catch (error) {
       failedMatches.push({
         track,
-        reason: `Error: ${error.message}`,
+        reason: `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
       })
     }
 
@@ -242,11 +197,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Conversion ID required" }, { status: 400 })
   }
 
-  const progress = conversionProgress.get(conversionId)
+  const total = await redis.get(`conversion:${conversionId}:total`)
+  const results = await redis.lrange(`conversion:${conversionId}:results`, 0, -1)
   
-  if (!progress) {
-    return NextResponse.json({ error: "Conversion not found" }, { status: 404 })
-  }
-
-  return NextResponse.json(progress)
+  return NextResponse.json({
+    total,
+    completed: results.length,
+    results: results.map(r => JSON.parse(r)),
+  })
 }
